@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="300" viewBox="0 0 720 300" font-family="-apple-system, 'Apple SD Gothic Neo', sans-serif">
+  <rect width="720" height="300" rx="16" fill="#e9ecf2"/>
+  <rect x="0" y="0" width="720" height="28" rx="0" fill="#d7dbe3"/>
+  <rect x="300" y="0" width="120" height="22" rx="8" fill="#111"/>
+  <text x="24" y="19" font-size="12" fill="#333">상단 메뉴바</text>
+  <g transform="translate(80,34)">
+    <rect width="560" height="78" rx="22" fill="#000"/>
+    <g fill="#fff">
+      <rect x="22" y="31" width="4" height="16" rx="2"/><rect x="30" y="25" width="4" height="28" rx="2"/>
+      <rect x="38" y="20" width="4" height="38" rx="2"/><rect x="46" y="27" width="4" height="24" rx="2"/>
+      <rect x="54" y="33" width="4" height="12" rx="2"/>
+    </g>
+    <rect x="72" y="26" width="38" height="22" rx="11" fill="#3b82f6"/>
+    <text x="91" y="41" font-size="12" fill="#fff" text-anchor="middle">홀드</text>
+    <text x="124" y="34" font-size="15" fill="#fff">내일 오후 세 시에 회의실 예약해 줘</text>
+    <text x="124" y="56" font-size="15" fill="#8a8a8a">그리고 자료는 미리 공유할게</text>
+  </g>
+  <text x="360" y="134" font-size="13" fill="#555" text-anchor="middle">말하는 동안 노치 아래 알약에 실시간으로 글자가 보입니다</text>
+  <g transform="translate(150,156)">
+    <rect width="420" height="110" rx="10" fill="#fff" stroke="#c9ced8"/>
+    <text x="18" y="30" font-size="13" fill="#888">메모</text>
+    <text x="18" y="62" font-size="16" fill="#111">내일 오후 3시에 회의실 예약해 줘 그리고 자료는 미리 공유할게</text>
+    <rect x="18" y="74" width="2" height="20" fill="#3b82f6"/>
+  </g>
+  <text x="360" y="290" font-size="13" fill="#555" text-anchor="middle">손을 떼면 전체 문장이 커서 위치에 들어갑니다 (예시 화면)</text>
+</svg>
