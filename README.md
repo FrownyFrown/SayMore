@@ -6,6 +6,8 @@
 
 ![SayMore 동작 예시](docs/preview.svg)
 
+`enhanced/` 폴더에는 이 앱에서 파생한 **SayMore Enhanced**가 따로 들어 있습니다. 한국어와 영어 용어가 섞인 받아쓰기와 회의 기록용이며, 설치 방법과 주의할 점은 [enhanced/README.md](enhanced/README.md)에서 확인하세요.
+
 ## 목차
 - [필요한 것](#필요한-것)
 - [설치하기](#설치하기)
