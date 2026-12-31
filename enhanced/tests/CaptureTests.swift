@@ -49,8 +49,8 @@ private func feed(_ mic: Microphone, _ raised: AVAudioPCMBuffer) {
   }
   func finish() {
     r.stop()
-    let limit = Date().addingTimeInterval(60)
-    while r.phase != .idle && Date() < limit {
+    let limit = uptime + 60
+    while r.phase != .idle && uptime < limit {
       RunLoop.current.run(until: Date().addingTimeInterval(0.02))
     }
     precondition(r.phase == .idle && !r.last.isEmpty && r.notice == nil, r.message)

@@ -2,8 +2,8 @@ import AppKit
 import ScreenCaptureKit
 import SwiftUI
 
-// Capture only our own two windows. Keep them behind normal apps, never activate,
-// and remove both before encoding or writing a screenshot.
+// Capture only our own windows. Keep them behind normal apps, never activate,
+// and remove them before encoding or writing a screenshot.
 @MainActor private func capture(
   _ background: some View, size: CGSize, front: NSWindow,
   dark: Bool, to url: URL
@@ -16,9 +16,9 @@ import SwiftUI
   view.sizingOptions = []
   back.contentView = view
   back.hasShadow = false
-  let windows = [back, front]
+  let windows = [back, front] + (front.attachedSheet.map { [$0] } ?? [])
   defer { for w in windows { w.close() } }
-  for (i, w) in windows.enumerated() {
+  for (i, w) in windows.prefix(2).enumerated() {
     w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     w.isReleasedWhenClosed = false
     w.ignoresMouseEvents = true
@@ -39,7 +39,7 @@ import SwiftUI
     do {
       let targets = try await SCShareableContent.currentProcess
       let pair = targets.windows.filter { ids.contains($0.windowID) }
-      guard pair.count == 2,
+      guard pair.count == ids.count,
         let display = targets.displays.first(where: { $0.displayID == CGMainDisplayID() })
       else {
         print("Missing capture targets", pair.count, targets.displays.count)
@@ -57,21 +57,13 @@ import SwiftUI
         contentFilter: filter, configuration: config)
     } catch { print(error) }
   }
-  let limit = Date().addingTimeInterval(2)
-  while !finished && Date() < limit {
+  let limit = uptime + 2
+  while !finished && uptime < limit {
     RunLoop.current.run(until: Date().addingTimeInterval(0.01))
   }
   for w in windows { w.orderOut(nil) }
   guard let image else { throw CocoaError(.fileReadUnknown) }
   try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!.write(to: url)
-}
-
-// Code-drawn backgrounds, so captures contain no third-party photos.
-private func backdrop(_ top: NSColor, _ bottom: NSColor) -> NSImage {
-  NSImage(size: NSSize(width: 976, height: 764), flipped: false) { rect in
-    NSGradient(starting: bottom, ending: top)!.draw(in: rect, angle: 90)
-    return true
-  }
 }
 
 private struct Desktop: View {
@@ -128,7 +120,7 @@ private struct Notes: View {
 
 @MainActor func capturePreview(_ r: Recorder, to url: URL) throws {
   precondition(Pill(r: r).open && !r.transcript.isEmpty && !r.partial.isEmpty)
-  let wallpaper = backdrop(.systemTeal, .systemIndigo)
+  let wallpaper = NSImage(contentsOfFile: "/Library/User Pictures/Flowers/Lotus.heic")!
   try capture(
     Desktop(photo: wallpaper, dark: true), size: CGSize(width: 572, height: 416),
     front: popup(r), dark: true, to: url)
@@ -143,8 +135,22 @@ private func roomNoise() -> [Int16] {
   }
 }
 
+// 설정 화면에서 가장 긴 스크롤을 받아쓰기 엔진까지 내린다.
+@MainActor private func scroll(_ window: NSWindow, to y: CGFloat) {
+  func scrolls(_ view: NSView) -> [NSScrollView] {
+    (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrolls)
+  }
+  window.contentView!.layoutSubtreeIfNeeded()
+  RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+  let scroll = scrolls(window.contentView!).max {
+    ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0)
+  }!
+  scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+  scroll.reflectScrolledClipView(scroll.contentView)
+}
+
 @MainActor func render(_ dir: URL) throws {
-  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let root = temporary.appending(path: UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: root) }
   let lib = Library(support: root, docs: root)
   try lib.prepare()
@@ -171,7 +177,7 @@ private func roomNoise() -> [Int16] {
   r.prefs.rules["세이모어"] = "SayMore"
   r.draft = """
     주간 디자인 리뷰
-    참석자   지민, 서준, 민지
+    참석자   기획팀, 개발팀, 디자인팀
 
     1. 녹음 상태별 음량 막대와 애니메이션 확인
     2. 맥락 문서에 등록한 프로젝트 이름 인식률 점검
@@ -189,8 +195,8 @@ private func roomNoise() -> [Int16] {
   keys.start()
   let settings = CGSize(width: 976, height: 764)
   let pill = CGSize(width: 360, height: 152)
-  let photo = backdrop(.systemGreen, .systemYellow)
-  let wallpaper = backdrop(.systemTeal, .systemIndigo)
+  let photo = NSImage(contentsOfFile: "/Library/User Pictures/Nature/Leaf.heic")!
+  let wallpaper = NSImage(contentsOfFile: "/Library/User Pictures/Flowers/Lotus.heic")!
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
   for dark in [false, true] {
     for (tab, editor, name) in [
@@ -346,6 +352,103 @@ private func roomNoise() -> [Int16] {
     try png.representation(using: .png, properties: [:])!.write(
       to: dir.appending(path: rising ? "start.png" : "end.png"))
   }
+}
+
+// 받아쓰기 엔진 설정, 단어, 다시 인식 화면. 상태 문구는 직접 적지 않고 가짜 서버와 가짜 엔진으로 만든다.
+@MainActor func renderScreens(_ dir: URL, root: URL) throws {
+  let wallpaper = NSImage(contentsOfFile: "/Library/User Pictures/Flowers/Lotus.heic")!
+  let size = CGSize(width: 976, height: 764)
+  try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+  // 어두운 화면은 창의 최소 크기로 찍는다.
+  func shot(_ r: Recorder, _ name: String, pressing button: String? = nil) throws {
+    for dark in [false, true] {
+      let screen = Screen(r)
+      let window = screen.window
+      if dark { window.setFrame(NSRect(origin: .zero, size: window.minSize), display: false) }
+      if r.tab == .settings { scroll(window, to: 300) }
+      if let button {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        precondition(screen.press(button), "\(button) 버튼이 없음")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        precondition(window.attachedSheet != nil, "확인 창이 없음")
+      }
+      try capture(
+        Desktop(photo: wallpaper, dark: dark), size: size, front: window, dark: dark,
+        to: dir.appending(path: name + (dark ? "-min-dark.png" : ".png")))
+    }
+  }
+  func settings(_ rig: Rig, _ name: String, _ status: String) throws {
+    precondition(rig.wait { rig.r.cloudStatus.contains(status) }, "\(name): \(rig.r.cloudStatus)")
+    rig.r.tab = .settings
+    try shot(rig.r, "settings-" + name)
+  }
+  func words(_ rig: Rig, _ name: String, _ text: String) throws {
+    try text.write(
+      to: rig.library.context.appending(path: "키워드.txt"), atomically: true, encoding: .utf8)
+    rig.r.tab = .context
+    rig.r.editor = .dictionary
+    try shot(rig.r, "words" + name)
+  }
+  func allow(_ r: Recorder) { r.updateAccess(.authorized, trusted: true, listening: true) }
+  let take = sound(1)
+
+  let cloud = Rig(root.appending(path: "cloud"), adjust: allow)
+  try settings(cloud, "saved", "저장됨, 첫 받아쓰기 때 확인")
+  for (name, status, open) in [
+    ("ready", "사용 가능", { $0.start() }),
+    ("terms", "거절되어", { $0.start(); $0.send(["message_type": "keyterms_update_rejected"]) }),
+    ("temporary", "연결 문제로", { $0.http(503) }),
+    ("quota", "한도를 모두 써서", { $0.http(402) }),
+    ("key", "키를 확인하세요", { $0.http(401) }),
+  ] as [(String, String, (Peer) -> Void)] {
+    cloud.server.queue.sync { cloud.server.onOpen = open }
+    cloud.r.reconnectCloud()
+    cloud.dictate(take)
+    try settings(cloud, name, status)
+    if name == "key" {
+      precondition(cloud.r.notice == .cloud)
+      try capture(
+        Color.white, size: CGSize(width: 360, height: 152), front: popup(cloud.r), dark: false,
+        to: dir.appending(path: "notice-cloud.png"))
+    }
+  }
+  cloud.r.message = ""
+  cloud.r.prefs.useCloud = false
+  try settings(cloud, "local", "로컬로 인식합니다. API")
+  cloud.close()
+
+  var reading = KeyStore.Reading.missing
+  let keys = KeyStore(
+    read: { reading }, save: { _ in Thread.sleep(forTimeInterval: 3); return false }, delete: { false })
+  let local = Rig(root.appending(path: "local"), key: nil, adjust: { allow($0); $0.keyStore = keys })
+  try settings(local, "engine", "키가 없어")
+  _ = local.r.saveCloudKey(fakeKey)
+  try settings(local, "saving", "저장하고 있습니다")
+  try settings(local, "save-failed", "저장하지 못했습니다")
+  local.r.message = ""
+  reading = .failed
+  local.r.reconnectCloud()
+  try settings(local, "unread", "읽지 못해")
+
+  let list = "SayMore, SwiftUI, 파이썬\nQwen3-ASR\n도서관\n"
+  local.r.last = "오늘 회의에서는 SwiftUI 컴포넌트와 음성 인식 결과를 검토했습니다."
+  try words(local, "", list)
+  try words(local, "-10200", (1...10_200).map { "단어 \($0)" }.joined(separator: "\n"))
+  try words(local, "-empty", "")
+  local.r.message = DictionaryEditor.cannotMove
+  try words(local, "-cannot-move", "SwiftUI\n세이모어, Yahoo!, 도서관\n")
+  for seconds in [65.0, 2] {
+    local.begin()
+    local.feed(sound(seconds))
+    local.r.deviceChanged()
+  }
+  local.wait(2)  // 긴 녹음을 멈춘 직후에 캡처하면 혼자 실행해도 -3811로 자주 실패한다
+  precondition(local.r.canRetry && local.r.message.contains("녹음은 남아 있습니다"))
+  try words(local, "-retry", list)
+  try shot(local.r, "words-retry-confirm", pressing: "버리기")
+  local.r.discardFailed()
+  try words(local, "-retry-discarded", list)
+  local.close()
 }
 
 // Drive the actual AppKit scroll view without moving the user's pointer.

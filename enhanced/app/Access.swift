@@ -50,7 +50,7 @@ enum Access: String {
 }
 
 enum RecordingNotice: Equatable {
-  case microphone, shortcut, paste, focus, empty, failure
+  case microphone, shortcut, paste, focus, empty, failure, cloud, retried, polish
   var label: String {
     switch self {
     case .microphone: return "녹음 불가 · 마이크 허용 필요"
@@ -59,7 +59,10 @@ enum RecordingNotice: Equatable {
     case .focus: return "전사 완료 · 입력 위치 변경됨"
     case .empty: return "인식한 말이 없습니다"
     case .failure: return "녹음·전사 중단 · 상태 확인"
+    case .cloud: return "ElevenLabs 사용 불가 · 로컬로 인식"
+    case .retried: return "다시 인식 완료"
+    case .polish: return "정돈 실패 · 원문 입력"
     }
   }
-  var result: Bool { self == .paste || self == .focus }
+  var result: Bool { self == .paste || self == .focus || self == .retried }
 }

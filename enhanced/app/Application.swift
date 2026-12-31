@@ -32,8 +32,8 @@ final class PowerEvents {
 }
 
 final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
-  private var r: Recorder!
-  private var keys: ShortcutController!
+  var r: Recorder!
+  var keys: ShortcutController!
   private var power: PowerEvents?
   private var settings: NSWindow?
   private var item: NSStatusItem!
@@ -133,7 +133,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     {
       show(.home)
     }
-    if first { r.prefs = Preferences() }
+    if first { r.savePreferences() }
     place()
     panel.orderFrontRegardless()
     let clock = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
@@ -234,7 +234,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
           ? "받아쓰기 완료"
           : r.phase == .finishing && !r.isLong
             ? "받아쓰기 인식 중…" : "받아쓰기 시작"
-      case #selector(cancel): entry.isHidden = r.phase != .short
+      case #selector(cancel): entry.isHidden = !r.canCancel
       case #selector(meeting):
         entry.title = r.isLong ? (r.phase == .paused ? "회의 이어서" : "회의 패널 보기") : "회의 시작"
       default: break
@@ -257,7 +257,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       r.expanded = true
     }
   }
-  @objc func cancel() { if r.phase == .short || r.phase == .finishing { r.cancel() } }
+  @objc func cancel() { if r.canCancel { r.cancel() } }
   @objc func quit() { NSApp.terminate(nil) }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {

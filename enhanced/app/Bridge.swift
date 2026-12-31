@@ -65,6 +65,10 @@ final class Bridge: @unchecked Sendable {
     DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [self] in
       if process.isRunning { process.terminate() }
     }
+    // 추론 도중 멈춘 엔진은 SIGTERM을 처리하지 못한다.
+    DispatchQueue.global().asyncAfter(deadline: .now() + 5) { [self] in
+      if process.isRunning { kill(pid, SIGKILL) }
+    }
     queue.async { [self] in try? input.fileHandleForWriting.close() }
   }
 }

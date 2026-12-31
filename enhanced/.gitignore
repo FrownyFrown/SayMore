@@ -39,3 +39,22 @@ runtime-*/
 *.der
 *.csr
 *.keychain*
+
+# Recordings, transcripts and diagnostics
+*.m4a
+*.caf
+*.mp3
+*.aac
+*.flac
+*.aif
+*.aiff
+diagnostics/
+trace.json
+
+# Captures and measurements (tests/Render.swift writes to docs/)
+docs/**/*.png
+docs/**/*.csv
+
+# Keys
+*.p8
+*.mobileprovision

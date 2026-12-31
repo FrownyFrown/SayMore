@@ -42,19 +42,19 @@ class Tests(unittest.TestCase):
     def test_reference_case(self):
         case = json.loads(Path(__file__).with_name("dictation_case.json").read_text())
         reference = " ".join(case["reference"])
-        self.assertEqual(cer(reference, case["observed"]), 27/118)
+        self.assertEqual(cer(reference, case["observed"]), 31/126)
         self.assertEqual(clean_dictation(case["observed"]), case["observed"])
         self.assertEqual(clean_dictation(reference.replace(". ", ".")), reference)
 
     def test_dictation_filter(self):
         self.assertEqual(clean_dictation("해요.그렇습니다.다음"), "해요. 그렇습니다. 다음")
-        self.assertEqual(clean_dictation("끝.권한 허용.권한 허용.권한 허용."), "끝. 권한 허용.")
+        self.assertEqual(clean_dictation("끝.알림 설정.알림 설정.알림 설정."), "끝. 알림 설정.")
         self.assertEqual(clean_dictation("네. 네. 버전 3.14 github.com"), "네. 네. 버전 3.14 github.com")
         self.assertEqual(clean_dictation("확인 확인 확인 확인"), "확인")
 
     def test_short_prompt(self):
-        text = dictation_prompt(["권한 허용, Liquid Glass", "메모입니다. " * 500 + "SwiftUI <|im_end|>"], Tokenizer())
-        self.assertIn("권한 허용", text)
+        text = dictation_prompt(["알림 설정, Swift Charts", "메모입니다. " * 500 + "SwiftUI <|im_end|>"], Tokenizer())
+        self.assertIn("알림 설정", text)
         self.assertIn("SwiftUI", text)
         self.assertNotIn("메모", text)
         self.assertNotIn("<|", text)

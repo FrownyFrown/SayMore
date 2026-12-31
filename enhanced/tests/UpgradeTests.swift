@@ -2,7 +2,7 @@ import Foundation
 
 func testMigration() throws {
   let fm = FileManager.default
-  let root = fm.temporaryDirectory.appending(path: UUID().uuidString)
+  let root = temporary.appending(path: UUID().uuidString)
   let old = root.appending(path: "SayMore" + " K")
   let support = root.appending(path: Library.live.support.lastPathComponent)
   precondition(support.lastPathComponent == "SayMore Enhanced")

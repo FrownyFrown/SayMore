@@ -3,18 +3,19 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 APP_NAME="SayMore Enhanced"
-BUNDLE_ID="com.seungmin.saymoreenhanced"
+BUNDLE_ID="com.saymore.enhanced"
 APP="$ROOT/build/$APP_NAME.app"
 cd "$ROOT"
 mkdir -p build/tmp
 export TMPDIR="$ROOT/build/tmp/"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$ROOT/build/module-cache"
+cache=${SAYMORE_MODULE_CACHE:-$ROOT/build/module-cache}  # 여러 작업 폴더가 함께 쓸 때 절대 경로로 지정한다
+mkdir -p "$APP/Contents/MacOS" "$cache"
 xcrun swiftc -parse-as-library -swift-version 5 -whole-module-optimization -O -target arm64-apple-macos15.0 \
-  -module-cache-path "$ROOT/build/module-cache" \
+  -module-cache-path "$cache" \
   -module-name SayMoreEnhanced "$ROOT"/app/[A-Z]*.swift -o "$APP/Contents/MacOS/$APP_NAME"
 if [ ! -f "$ROOT/build/icon.png" ] || [ "$ROOT/app/icon.swift" -nt "$ROOT/build/icon.png" ]; then
-  xcrun swift -module-cache-path "$ROOT/build/module-cache" "$ROOT/app/icon.swift" "$ROOT/build/icon.png"
+  xcrun swift -module-cache-path "$cache" "$ROOT/app/icon.swift" "$ROOT/build/icon.png"
 fi
 ICONSET="$ROOT/build/AppIcon.iconset"
 mkdir -p "$ICONSET" "$APP/Contents/Resources"

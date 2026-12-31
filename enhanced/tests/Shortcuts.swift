@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 
 @MainActor func testShortcuts() throws {
-  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let root = temporary.appending(path: UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: root) }
   let library = Library(support: root, docs: root)
   try library.prepare()

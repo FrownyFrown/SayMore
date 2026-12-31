@@ -4,7 +4,15 @@ struct RecognitionTrace: Codable {
   // Half-open sample offsets in the 16 kHz WAV, before padding for Silero.
   let vad: [[Int]]
   let window: [Int]
-  let context, raw, output: String
+  let context, raw: String
+  var output: String
+  // 로컬 엔진의 응답에는 없는 값이다. Optional이 아니면 그 응답 전체를 읽지 못한다.
+  var engine: String? = nil
+  var fallback: String? = nil
+  var polished: Bool? = nil
+  var polishMs: Int? = nil
+  var polishFailure: String? = nil
+  var cloudError: String? = nil
 }
 
 extension Library {

@@ -2,9 +2,13 @@ import AVFoundation
 import AppKit
 import SwiftUI
 
+// test.sh가 만들고 지우는 폴더. FileManager의 temporaryDirectory는 TMPDIR을 따르지 않아 강제 종료 뒤에 남는다.
+let temporary = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!)
+
 @main struct Tests {
   @MainActor static func main() throws {
     signal(SIGPIPE, SIG_IGN)
+    setvbuf(stdout, nil, _IOLBF, 0)  // 파일로 받을 때도 중단되기 전까지의 결과를 남긴다
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     app.finishLaunching()
@@ -13,7 +17,18 @@ import SwiftUI
       try render(URL(fileURLWithPath: args[2]))
       return
     }
-    let meterRoot = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    if args[1] == "screens" {
+      try renderScreens(URL(fileURLWithPath: args[2]), root: temporary)
+      return
+    }
+    if args[1] == "cloud" { exit(runCloudTests(args[2], keyFile: args[3]) == 0 ? 0 : 1) }
+    if args[1] == "recorder" {
+      exit(runRecorderTests(args[2], root: temporary, keyFile: args[3]) == 0 ? 0 : 1)
+    }
+    if args[1] == "polish" {
+      exit(runPolishTests(root: temporary, keyFile: args[2]) == 0 ? 0 : 1)
+    }
+    let meterRoot = temporary.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: meterRoot) }
     if args.count > 2 {
       let library = Library(support: meterRoot, docs: meterRoot)
@@ -21,13 +36,15 @@ import SwiftUI
       try testMeter(URL(fileURLWithPath: args[2]), library: library)
       if args[1] == "meter" { return }
     }
+    try testTerms()
+    if args[1] == "terms" { return }
     if args[1] != "shortcuts" { try testMigration() }
     if args[1] == "migration" { return }
     try testShortcuts()
     if args[1] == "shortcuts" { return }
     testMeetingScroll()
     let access = Recorder(
-      Library(support: .temporaryDirectory, docs: .temporaryDirectory), simulation: true)
+      Library(support: temporary, docs: temporary), simulation: true)
     for status in [AVAuthorizationStatus.denied, .restricted] {
       access.updateAccess(status, trusted: false)
       for meeting in [false, true] {
@@ -101,8 +118,8 @@ import SwiftUI
     let observer = PowerEvents(r, workspace: workspace, distributed: locks)
     defer { withExtendedLifetime(observer) {} }
     func wait(_ name: String, _ predicate: () -> Bool) {
-      let limit = Date().addingTimeInterval(60)
-      while !predicate() && Date() < limit {
+      let limit = uptime + 60
+      while !predicate() && uptime < limit {
         RunLoop.current.run(until: Date().addingTimeInterval(0.02))
       }
       precondition(predicate(), "\(name) timeout: \(r.status) \(r.phase) \(r.message)")
@@ -173,7 +190,7 @@ import SwiftUI
     locks.post(name: .init("com.apple.screenIsUnlocked"), object: nil)
     wait("wake once unlocked") { r.status == "모델 로드됨" }
     r.prefs.always = false
-    r.draft = "참석자: 지민"
+    r.draft = "참석자: 개발팀"
     r.request(true)
     try r.ingest(pcm)
     precondition(r.expanded && Pill(r: r).open)

@@ -21,6 +21,7 @@ struct Bars: View {
 }
 
 private struct Processing: View {
+  let label: String
   @State private var start = Date()
   var body: some View {
     TimelineView(.animation(minimumInterval: 1 / 30)) { clock in
@@ -31,13 +32,13 @@ private struct Processing: View {
       ZStack {
         Color.white.opacity(0.14).frame(width: 92 * fill, height: 34).frame(
           width: 92, alignment: .leading)
-        Text("인식 중").font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.85))
+        Text(label).font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.85))
           .overlay {
             LinearGradient(
               colors: [.clear, .white, .clear], startPoint: .leading, endPoint: .trailing
             )
             .offset(x: seconds.truncatingRemainder(dividingBy: 1.2) * 120 - 60)
-            .mask(Text("인식 중").font(.system(size: 14, weight: .medium)))
+            .mask(Text(label).font(.system(size: 14, weight: .medium)))
           }
       }
     }
@@ -195,7 +196,7 @@ struct Pill: View {
           .onAppear { withAnimation(.easeInOut(duration: 0.5).repeatForever()) { shine = true } }
           .onDisappear { shine = false }
       } else if r.phase == .finishing {
-        Processing().shadow(color: .black.opacity(0.8), radius: 1.4, y: 1)
+        Processing(label: r.polishing ? "정돈 중" : "인식 중").shadow(color: .black.opacity(0.8), radius: 1.4, y: 1)
       } else if r.phase == .short {
         if r.handsFree {
           Button {
@@ -338,9 +339,10 @@ struct ContextEditor: View {
             Button("다시 읽기") { load(selected) }.glassButton()
             Button("저장") {
               do {
-                try draft.write(
-                  to: r.library.context.appending(path: selected), atomically: true, encoding: .utf8
-                )
+                guard try r.library.save(draft, to: selected, replacing: original) else {
+                  r.message = "편집하는 동안 파일이 바뀌어 저장하지 않았습니다. 쓴 내용을 복사한 뒤 다시 읽기를 누르세요."
+                  return
+                }
                 original = draft
                 r.message = "저장했습니다."
               } catch { r.message = error.localizedDescription }
@@ -352,7 +354,9 @@ struct ContextEditor: View {
       files = r.library.items
       if draft == original { load(selected) }
     }.onChange(of: r.editor) {
-      if r.editor == .defaults { files = r.library.items }
+      guard r.editor == .defaults else { return }
+      files = r.library.items
+      if draft == original { load(selected) }
     }.onChange(of: r.tab) {
       guard r.tab == .context else { return }
       files = r.library.items
@@ -366,24 +370,88 @@ struct DictionaryEditor: View {
   @State private var from = ""
   @State private var to = ""
   @State private var edit = ""
-  var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Label("마지막 받아쓰기", systemImage: "waveform").font(.title3.bold())
-      TextField("잘못 들은 단어를 고치면 사전 등록을 제안합니다.", text: $edit, axis: .vertical)
-        .lineLimit(2...4).lineSpacing(4).textFieldStyle(.plain).padding(14).panelMaterial(
-          reading: true)
-      HStack {
-        if let (a, b) = correction(r.last, edit) {
-          Button("‘\(a)’ → ‘\(b)’ 사전에 추가") { r.prefs.rules[a] = b }.glassButton()
-        }
-        Spacer()
-        Button("복사") {
-          NSPasteboard.general.clearContents()
-          NSPasteboard.general.setString(edit, forType: .string)
-        }.glassButton().disabled(edit.isEmpty)
+  @State private var word = ""
+  @State private var words = [String]()
+  @State private var hints = ""
+
+  static let cannotMove = "이 단어는 버튼으로 옮길 수 없습니다. 기본 맥락의 키워드 문서에서 순서를 바꾸세요."
+
+  private func show(_ text: String) {
+    var seen = Set<String>()
+    words = terms(in: text).filter { seen.insert($0).inserted }
+    let sent = cloudTerms(text)
+    let skipped = words.count - sent.first.count - sent.library.count
+    hints = "ElevenLabs 우선 단어 \(sent.first.count)개, 추가 단어 \(sent.library.count)개"
+      + (skipped > 0 ? ", 보내지 않는 단어 \(skipped)개" : "")
+  }
+  private func reload() {
+    do { show(try r.library.read("키워드.txt")) } catch { r.message = error.localizedDescription }
+  }
+  // 다른 곳에서 고친 내용을 덮지 않도록 쓰기 직전에 다시 읽는다.
+  private func change(_ edit: (String) -> String) -> Bool {
+    do {
+      let old = try r.library.read("키워드.txt")
+      let new = edit(old)
+      if new != old {
+        try new.write(
+          to: r.library.context.appending(path: "키워드.txt"), atomically: true, encoding: .utf8)
       }
-      Divider()
-      Label("사전", systemImage: "character.book.closed").font(.title3.bold())
+      show(new)
+      r.message = ""
+      return new != old
+    } catch {
+      r.message = error.localizedDescription
+      return false
+    }
+  }
+  private func add() {
+    if change({ adding(word, to: $0) }) {
+      word = ""
+    } else if r.message.isEmpty {
+      r.message = terms(in: word).isEmpty
+        ? "문장이나 긴 표현은 추가할 수 없습니다. 5어절, 36자 이내의 단어로 입력하세요." : "이미 있는 단어입니다."
+    }
+  }
+
+  private var wordList: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Label("단어", systemImage: "textformat").font(.title3.bold())
+      HStack {
+        TextField("이름이나 용어", text: $word).textFieldStyle(.plain).padding(9)
+          .panelMaterial(reading: true).onSubmit(add)
+        Button("추가", action: add).glassButton(prominent: true)
+          .disabled(word.allSatisfy(\.isWhitespace))
+      }
+      // List는 순서를 바꾼 뒤 스크롤이 밀려 첫 줄이 잘린다.
+      ScrollView {
+        LazyVStack(spacing: 0) {
+          ForEach(words, id: \.self) { item in
+            HStack {
+              Text(item).lineLimit(1).help(item)
+              Spacer()
+              Button("맨 위로") {
+                if !change({ movingToTop(item, in: $0) }), r.message.isEmpty {
+                  r.message = Self.cannotMove
+                }
+              }.disabled(item == words.first)
+              Button("삭제") { _ = change { removing(item, from: $0) } }
+            }.glassButton().padding(.vertical, 4).padding(.horizontal, 8)
+            Divider().padding(.leading, 8)
+          }
+        }
+      }.frame(maxWidth: .infinity).overlay {
+        if words.isEmpty {
+          Text("자주 쓰는 이름이나 용어를 추가하세요.").foregroundStyle(.secondary)
+        }
+      }.panelMaterial(reading: true)
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+      Text(hints).font(.caption).foregroundStyle(.secondary)
+    }
+  }
+
+  private var ruleList: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Label("바꿔 쓰기", systemImage: "character.book.closed").font(.title3.bold())
       HStack {
         TextField("들리는 말", text: $from).textFieldStyle(.plain).padding(9).panelMaterial(
           reading: true)
@@ -408,7 +476,44 @@ struct DictionaryEditor: View {
           Button("삭제") { r.prefs.rules[key] = nil }
         }.glassButton().listRowBackground(Color.clear)
       }.listStyle(.plain).scrollContentBackground(.hidden).panelMaterial(reading: true)
-    }.padding(20).panelMaterial().onAppear { edit = r.last }.onChange(of: r.last) { edit = r.last }
+      Text("인식이 끝난 글에서 들리는 말을 쓸 표기로 바꿉니다.").font(.caption).foregroundStyle(.secondary)
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Label("마지막 받아쓰기", systemImage: "waveform").font(.title3.bold())
+      TextField("잘못 들은 단어를 고치면 사전 등록을 제안합니다.", text: $edit, axis: .vertical)
+        .lineLimit(2...4).lineSpacing(4).textFieldStyle(.plain).padding(14).panelMaterial(
+          reading: true)
+      HStack {
+        if let (a, b) = correction(r.last, edit) {
+          Button("‘\(a)’ → ‘\(b)’ 사전에 추가") { r.prefs.rules[a] = b }.glassButton()
+        }
+        Spacer()
+        if r.lastPolished {
+          Button("원문으로 되돌리기") { r.revertLastToRaw() }.glassButton()
+          Button("원문 복사") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(r.lastRaw, forType: .string)
+          }.glassButton()
+        }
+        Button("복사") {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(edit, forType: .string)
+        }.glassButton().disabled(edit.isEmpty)
+      }
+      Divider()
+      HStack(alignment: .top, spacing: 20) {
+        wordList
+        ruleList
+      }
+    }.padding(20).panelMaterial().onAppear {
+      edit = r.last
+      reload()
+    }.onChange(of: r.last) { edit = r.last }
+      .onChange(of: r.editor) { if r.editor == .dictionary { reload() } }
+      .onChange(of: r.tab) { if r.tab == .context { reload() } }
   }
 }
 
@@ -417,6 +522,32 @@ struct SettingsView: View {
   @ObservedObject var keys: ShortcutController
 
   @Environment(\.colorScheme) private var scheme
+  @State private var cloudKey = ""
+  @State private var polishKey = ""
+  @State private var discarding = false
+
+  // 저장이 끝났는지는 cloudStatus가 알린다.
+  private func saveKey() {
+    let entered = cloudKey
+    _ = r.saveCloudKey(entered) {
+      if cloudKey == entered { cloudKey = "" }  // 실패하면 다시 저장할 수 있게 남긴다
+    }
+  }
+  private func savePolishKey() {
+    let entered = polishKey
+    _ = r.savePolishKey(entered) {
+      if polishKey == entered { polishKey = "" }
+    }
+  }
+  private var discardDetail: String {
+    guard let take = r.oldestFailed else { return "" }
+    let korean = Locale(identifier: "ko_KR")
+    let time = take.at.formatted(.dateTime.month().day().hour().minute().locale(korean))
+    let length = Duration.seconds(max(1, take.seconds)).formatted(
+      .units(allowed: [.minutes, .seconds], width: .wide).locale(korean))
+    // 확인 창은 단어 중간에서도 줄을 바꾸므로 한 줄을 짧게 둔다.
+    return "\(time), \(length) 녹음\n버리면 되돌릴 수 없습니다."
+  }
 
   private func permission(_ name: String, _ access: Access, _ state: PermissionState) -> some View {
     let icon = state == .allowed ? "checkmark.circle.fill"
@@ -507,6 +638,53 @@ struct SettingsView: View {
             Text("시스템 설정 → 개인정보 보호 및 보안 → 마이크에서 허용하세요.").foregroundStyle(.secondary)
           }
         }
+        group("받아쓰기 엔진", "text.bubble") {
+          Picker("받아쓰기 엔진", selection: $r.prefs.useCloud) {
+            Text("ElevenLabs").tag(true)
+            Text("로컬").tag(false)
+          }.labelsHidden().pickerStyle(.segmented).controlSize(.large).fixedSize()
+          HStack {
+            SecureField(r.hasCloudKey ? "저장됨 · 바꾸려면 새 키 입력" : "ElevenLabs API 키", text: $cloudKey)
+              .textFieldStyle(.plain).padding(9).panelMaterial(reading: true).onSubmit(saveKey)
+            Button("저장", action: saveKey).glassButton(prominent: true)
+              .disabled(cloudKey.allSatisfy(\.isWhitespace))
+            Button("삭제") {
+              r.deleteCloudKey()
+              r.message = ""
+            }.glassButton().disabled(!r.hasCloudKey)
+          }
+          HStack {
+            Text(r.cloudStatus).foregroundStyle(.secondary)
+            Spacer()
+            if r.prefs.useCloud {
+              Button("다시 연결") { r.reconnectCloud() }.glassButton()
+            }
+          }
+          Text("ElevenLabs를 쓰면 음성과 단어 목록이 미국 서버로 전송되고 보관됩니다. 민감한 내용은 로컬을 선택하세요. 무료 계정은 보관을 끌 수 없으며, 학습 사용은 ElevenLabs 계정 설정에서 거부할 수 있습니다.")
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        group("문장 정돈", "sparkles") {
+          Toggle("받아쓴 글 정돈", isOn: $r.prefs.polish)
+          HStack {
+            SecureField(r.hasPolishKey ? "저장됨 · 바꾸려면 새 키 입력" : "Gemini API 키", text: $polishKey)
+              .textFieldStyle(.plain).padding(9).panelMaterial(reading: true).onSubmit(savePolishKey)
+            Button("저장", action: savePolishKey).glassButton(prominent: true)
+              .disabled(polishKey.allSatisfy(\.isWhitespace))
+            Button("삭제") {
+              r.deletePolishKey()
+              r.message = ""
+            }.glassButton().disabled(!r.hasPolishKey)
+          }
+          HStack {
+            Text(r.polishStatus).foregroundStyle(.secondary)
+            Spacer()
+            if r.prefs.polish {
+              Button("다시 연결") { r.reconnectPolish() }.glassButton()
+            }
+          }
+          Text("켜면 받아쓴 글과 사전 단어가 Google Gemini로 전송됩니다. 무료 등급은 보낸 글이 Google의 제품 개선에 쓰이거나 사람이 볼 수 있으니 민감한 내용은 끄고 사용하세요.")
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
         group("녹음", "waveform") {
           Toggle("시작·종료 효과음", isOn: $r.prefs.sounds)
           Toggle("실시간 미리보기 (말하는 동안 2초마다 글자 표시, 배터리를 더 씀)", isOn: $r.prefs.previewEnabled)
@@ -582,6 +760,24 @@ struct SettingsView: View {
           }.buttonStyle(.plain)
             .help("닫기")
         }.padding(.horizontal, 8)
+      }
+      if r.canRetry {
+        HStack {
+          Text("인식하지 못한 받아쓰기가 있습니다. 결과는 마지막 받아쓰기에 표시됩니다.")
+          Spacer()
+          Button("버리기") { discarding = true }.glassButton().disabled(r.phase != .idle)
+          Button("다시 인식") {
+            r.editor = .dictionary
+            r.tab = .context
+            r.retryFailed()
+          }.glassButton().disabled(r.phase != .idle)
+        }.padding(.horizontal, 8)
+          .alert("가장 오래된 녹음을 버릴까요?", isPresented: $discarding) {
+            Button("버리기", role: .destructive) { r.discardFailed() }
+            Button("취소", role: .cancel) {}
+          } message: {
+            Text(discardDetail)
+          }
       }
       // Keep drafts and editor selection alive across tab changes.
       GeometryReader { area in
