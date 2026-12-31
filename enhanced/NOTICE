@@ -1,0 +1,13 @@
+SayMore Enhanced
+Derived from SayMore v0.8.0 (22d8fe6), including icon generator and build conventions.
+https://github.com/FrownyFrown/SayMore — MIT, see LICENSE.
+
+The following components are downloaded separately. Model weights are not distributed here.
+Qwen3-ASR-0.6B — Apache-2.0
+https://huggingface.co/Qwen/Qwen3-ASR-0.6B
+MLX 8-bit conversion — https://huggingface.co/mlx-community/Qwen3-ASR-0.6B-8bit
+Silero VAD v6.2 — MIT, https://github.com/snakers4/silero-vad
+MLX — MIT, https://github.com/ml-explore/mlx
+MLX Audio — MIT, https://github.com/Blaizzy/mlx-audio
+ONNX Runtime — MIT, https://github.com/microsoft/onnxruntime
+See the respective upstream licenses and installed Python distribution metadata.

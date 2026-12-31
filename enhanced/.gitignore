@@ -1,0 +1,60 @@
+.DS_Store
+.build/
+build/
+dist/
+*.app/
+*.zip
+*.dSYM/
+*.bin
+*.safetensors
+*.onnx
+*.wav
+*.pcm
+models/
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+.env*
+맥락/
+녹음/
+키워드.txt
+preferences.json
+.unfinished.json
+이번 회의 맥락.txt
+맥락 변경.json
+전사록.txt
+인물/
+회의/
+.cache/
+runtime-*/
+
+# Local signing material
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.der
+*.csr
+*.keychain*
+
+# Recordings, transcripts and diagnostics
+*.m4a
+*.caf
+*.mp3
+*.aac
+*.flac
+*.aif
+*.aiff
+diagnostics/
+trace.json
+
+# Captures and measurements (tests/Render.swift writes to docs/)
+docs/**/*.png
+docs/**/*.csv
+
+# Keys
+*.p8
+*.mobileprovision
