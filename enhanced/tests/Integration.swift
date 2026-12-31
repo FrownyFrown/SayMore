@@ -115,6 +115,7 @@ let temporary = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR
     let workspace = NotificationCenter()
     let locks = NotificationCenter()
     let r = Recorder(lib, simulation: true)
+    r.prefs.useCloud = false  // 로컬 모델 시험. 저장되어 아래의 recovered도 로컬로 시작한다.
     let observer = PowerEvents(r, workspace: workspace, distributed: locks)
     defer { withExtendedLifetime(observer) {} }
     func wait(_ name: String, _ predicate: () -> Bool) {
