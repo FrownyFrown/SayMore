@@ -52,7 +52,7 @@ trap 'exit 143' TERM
 set -m
 
 bin=build/Checks
-xcrun swiftc -j 4 -D TESTS -target arm64-apple-macos15 -module-cache-path "${SAYMORE_MODULE_CACHE:-build/module-cache}" app/[A-Z]*.swift tests/*.swift -o "$bin" &
+xcrun swiftc -j 4 -D TESTS -target arm64-apple-macos15 -module-cache-path "${SAYMORE_MODULE_CACHE:-build/module-cache}" app/[[:upper:]]*.swift tests/*.swift -o "$bin" &
 wait $!  # 앞에서 실행하면 컴파일이 끝날 때까지 중단 신호를 처리하지 못한다
 # 실행 파일 옆의 engine이 앱의 엔진이 된다. 받아쓰기 시험은 가짜 엔진 옆의 사본으로 실행한다.
 ln -sfn ../engine build/engine

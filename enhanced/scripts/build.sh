@@ -11,9 +11,10 @@ export TMPDIR="$ROOT/build/tmp/"
 rm -rf "$APP"
 cache=${SAYMORE_MODULE_CACHE:-$ROOT/build/module-cache}  # 여러 작업 폴더가 함께 쓸 때 절대 경로로 지정한다
 mkdir -p "$APP/Contents/MacOS" "$cache"
+# [A-Z] 는 UTF-8 로캘에서 소문자 icon.swift 까지 잡는다.
 xcrun swiftc -parse-as-library -swift-version 5 -whole-module-optimization -O -target arm64-apple-macos15.0 \
   -module-cache-path "$cache" \
-  -module-name SayMoreEnhanced "$ROOT"/app/[A-Z]*.swift -o "$APP/Contents/MacOS/$APP_NAME"
+  -module-name SayMoreEnhanced "$ROOT"/app/[[:upper:]]*.swift -o "$APP/Contents/MacOS/$APP_NAME"
 if [ ! -f "$ROOT/build/icon.png" ] || [ "$ROOT/app/icon.swift" -nt "$ROOT/build/icon.png" ]; then
   xcrun swift -module-cache-path "$cache" "$ROOT/app/icon.swift" "$ROOT/build/icon.png"
 fi
