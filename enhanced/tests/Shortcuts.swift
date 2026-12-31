@@ -111,6 +111,26 @@ import Carbon.HIToolbox
       precondition(old.phase == .finishing)
       old.cancel()
     }
+    // 누른 길이는 처리한 때가 아니라 이벤트 시각으로 잰다. 수식키 둘: 타이머가 먼저 돌아도 같다.
+    keys.apply(.chord(8 | opt))
+    for (held, phase) in [(0.1, Phase.short), (0.7, .finishing)] {
+      keys.modifiers(8 | opt, extra: false, at: 100)
+      RunLoop.current.run(until: Date().addingTimeInterval(Recorder.holdInterval + 0.05))
+      precondition(old.phase == .short)
+      keys.modifiers(opt, extra: false, at: 100 + held)  // 한 키를 먼저 뗌
+      keys.modifiers(0, extra: false, at: 101)
+      precondition(old.phase == phase && old.handsFree == (held < 0.6))
+      old.cancel()
+    }
+    // 일반 조합키와 F키
+    keys.apply(Shortcut(code: UInt32(kVK_F5), modifiers: 0))
+    let dictation = active.max()!  // 마지막에 등록한 것
+    for held in [0.1, 0.7] {
+      keys.receive(dictation, down: true, at: 100)
+      keys.receive(dictation, down: false, at: 100 + held)
+      precondition(old.phase == (held < 0.6 ? .short : .finishing))
+      old.cancel()
+    }
     keys.begin()
     press(kVK_F5, .function)
     precondition(keys.current.label == "F5" && Recorder(library, simulation: true).prefs.dictation == keys.current)

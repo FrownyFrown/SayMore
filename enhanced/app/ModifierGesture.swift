@@ -69,8 +69,8 @@ final class ModifierMonitor {
     return CGEvent.tapIsEnabled(tap: port)
   }
   private let target: UInt32
-  private let handle: (UInt32, Bool) -> Void
-  init?(target: UInt32, _ handle: @escaping (UInt32, Bool) -> Void) {
+  private let handle: (UInt32, Bool, TimeInterval) -> Void
+  init?(target: UInt32, _ handle: @escaping (UInt32, Bool, TimeInterval) -> Void) {
     self.handle = handle
     self.target = target
     let mask = [CGEventType.flagsChanged, .keyDown, .keyUp].reduce(CGEventMask(0)) {
@@ -83,7 +83,7 @@ final class ModifierMonitor {
         callback: { _, type, event, ptr in
           let monitor = Unmanaged<ModifierMonitor>.fromOpaque(ptr!).takeUnretainedValue()
           if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            monitor.handle(0, true)
+            monitor.handle(0, true, ProcessInfo.processInfo.systemUptime)
             if let port = monitor.port { CGEvent.tapEnable(tap: port, enable: true) }
           } else {
             let flags = UInt32(truncatingIfNeeded: event.flags.rawValue)
@@ -91,7 +91,9 @@ final class ModifierMonitor {
               type != .flagsChanged
               || event.getIntegerValueField(.keyboardEventKeycode) == kVK_CapsLock
               || (flags & PhysicalKeys.mask == monitor.target && ModifierMonitor.otherKeyDown())
-            monitor.handle(flags, extra)
+            // NSEvent의 시각은 systemUptime과 같은 초 단위다. 시각 없는 이벤트는 지금으로 본다.
+            let time = NSEvent(cgEvent: event)?.timestamp ?? 0
+            monitor.handle(flags, extra, time > 0 ? time : ProcessInfo.processInfo.systemUptime)
           }
           return Unmanaged.passUnretained(event)
         }, userInfo: Unmanaged.passUnretained(self).toOpaque()),

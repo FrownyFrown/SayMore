@@ -128,6 +128,7 @@ final class Recorder: ObservableObject {
   private var generation = UUID()
   private var timer: Timer?
   private(set) var mic: Microphone?
+  var micSeam = MicSeam()
   // Test recordings enter through the same tap receiver without opening an input device.
   var simulatedFormat: AVAudioFormat?
   // 시험은 실제 주소 대신 이 값만 쓴다. 없으면 로컬로 동작한다.
@@ -988,8 +989,8 @@ final class Recorder: ObservableObject {
   }
 
   static let holdInterval: TimeInterval = 0.6
-  func key(_ down: Bool) {
-    let now = ProcessInfo.processInfo.systemUptime
+  // time은 키 이벤트가 생긴 시각이다. 마이크를 여는 동안 늦게 처리해도 누른 길이가 늘지 않는다.
+  func key(_ down: Bool, at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
     if down {
       guard pressed == nil else { return }
       if phase == .short && handsFree {
@@ -997,11 +998,11 @@ final class Recorder: ObservableObject {
         return
       }
       guard phase == .idle else { return }
-      pressed = now
+      pressed = time
       request(false)
     } else if let start = pressed {
       pressed = nil
-      if now - start < Self.holdInterval {
+      if time - start < Self.holdInterval {
         handsFree = true
       } else {
         endHold()
@@ -1054,19 +1055,16 @@ final class Recorder: ObservableObject {
   }
   private func begin(_ meeting: Bool) {
     do {
-      if !simulation || simulatedFormat != nil {
-        let capture = Microphone()
+      if !simulation || simulatedFormat != nil || micSeam.open != nil {
+        let capture = Microphone(seam: micSeam)
         if !meeting && prefs.diagnosticsEnabled {
           do { diagnostics = try DictationLog(library) }
           catch { message = "진단 기록 준비 실패 · " + error.localizedDescription }
         }
-        if simulation, let format = simulatedFormat {
+        if simulation, micSeam.open == nil, let format = simulatedFormat {
           try capture.configure(format, diagnostics: diagnostics)
         } else {
-          try capture.start(diagnostics: diagnostics) { [weak self, weak capture] in
-            guard let self, let capture, self.mic === capture else { return }
-            self.deviceChanged()
-          }
+          try start(capture)
         }
         mic = capture
       }
@@ -1116,6 +1114,36 @@ final class Recorder: ObservableObject {
         try stream(parts)
       }
       playChime(true)
+    } catch { fail(error.localizedDescription) }
+  }
+  // reason이 있으면 그 까닭으로 기본 입력 장치를 연다.
+  private func start(_ capture: Microphone, reason: String? = nil) throws {
+    let began = ProcessInfo.processInfo.systemUptime
+    let choice: (id: String?, reason: String?) =
+      reason.map { (nil, $0) }
+      ?? InputCandidate.choose(
+        enabled: prefs.useBuiltInMic, lidClosed: micSeam.lidClosed, devices: micSeam.devices)
+    try capture.start(builtIn: choice.id, diagnostics: diagnostics) {
+      [weak self, weak capture] in
+      guard let self, let capture, self.mic === capture else { return }
+      // 기본 입력은 unheard가 아니므로 다시 연 뒤의 오류는 멈춘다.
+      if capture.unheard { self.useSystemMic("session_error") } else { self.deviceChanged() }
+    }
+    diagnostics?.opened(
+      reason: capture.kind == .builtIn ? nil : choice.reason ?? "open_failed",
+      ms: Int((ProcessInfo.processInfo.systemUptime - began) * 1000))
+  }
+  // 내장 마이크에서 소리가 오지 않으면 녹음을 멈추지 않고 기본 입력 장치로 다시 연다.
+  private func useSystemMic(_ reason: String) {
+    let old = mic
+    mic = nil
+    old?.stop()
+    do {
+      if let (bytes, _) = old?.drain(), !bytes.isEmpty { try ingest(bytes) }
+      let capture = Microphone(seam: micSeam)
+      try start(capture, reason: reason)
+      mic = capture
+      lastBuffer = Date()
     } catch { fail(error.localizedDescription) }
   }
   private func stream(_ parts: [String]) throws {
@@ -1205,7 +1233,14 @@ final class Recorder: ObservableObject {
           try ingest(bytes)
           lastBuffer = Date()
         }
-        if failed || Date().timeIntervalSince(lastBuffer) > 3 {
+        if mic.silent() {
+          useSystemMic(failed ? "format" : "silent")
+          return
+        }
+        // 녹음 중에 덮개를 닫으면 내장 마이크는 오류 없이 무음이 된다.
+        if failed || Date().timeIntervalSince(lastBuffer) > 3
+          || (mic.kind == .builtIn && micSeam.lidClosed())
+        {
           deviceChanged()
           return
         }
@@ -1218,7 +1253,7 @@ final class Recorder: ObservableObject {
     partial = ""
     if let mic {
       self.mic = nil
-      if simulation { mic.flushConverter() } else { mic.stop() }
+      if simulation && micSeam.open == nil { mic.flushConverter() } else { mic.stop() }
       let (bytes, failed) = mic.drain()
       // 받아쓰기는 마이크가 바뀌어도 그 전까지의 소리를 남긴다.
       if !bytes.isEmpty, !failed || !isLong { try ingest(bytes) }

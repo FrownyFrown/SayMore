@@ -46,6 +46,8 @@ final class DictationLog: @unchecked Sendable {
   }
   private struct Record: Encodable {
     var device = ""
+    var reason: String?  // 기본 입력을 쓴 까닭
+    var openMs = [Int]()  // 마이크를 열 때마다 걸린 시간
     var rate = 0.0
     var channels: UInt32 = 0
     var format = ""
@@ -102,6 +104,13 @@ final class DictationLog: @unchecked Sendable {
           forWriting: folder.appending(path: "mono16k.wav"),
           settings: target.settings, commonFormat: .pcmFormatInt16, interleaved: true)
       } catch { failure = error }
+    }
+  }
+
+  func opened(reason: String?, ms: Int) {
+    io.async { [self] in
+      record.reason = reason
+      record.openMs.append(ms)
     }
   }
 

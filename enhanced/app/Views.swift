@@ -686,6 +686,7 @@ struct SettingsView: View {
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         group("녹음", "waveform") {
+          Toggle("항상 내장 마이크 사용", isOn: $r.prefs.useBuiltInMic)
           Toggle("시작·종료 효과음", isOn: $r.prefs.sounds)
           Toggle("실시간 미리보기 (말하는 동안 2초마다 글자 표시, 배터리를 더 씀)", isOn: $r.prefs.previewEnabled)
             .fixedSize(horizontal: false, vertical: true)

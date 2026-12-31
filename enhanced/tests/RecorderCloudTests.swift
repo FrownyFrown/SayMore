@@ -1308,6 +1308,175 @@ private final class FakeKeys: @unchecked Sendable {
   }
 }
 
+// MARK: - 내장 마이크
+
+/// 장치 대신 쓰는 값. 내장 마이크의 소리는 CMSampleBuffer로, 기본 입력의 소리는 PCM 버퍼로 넣는다.
+@MainActor private final class FakeMics {
+  struct Refused: Error {}
+  static let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+  var list = [InputCandidate(id: "in", builtIn: true, source: nil, suspended: false)]
+  var lid = false
+  var looked = 0
+  var opened: [String] = []
+  var changed: () -> Void = {}
+  var refuse: Set<String> = []
+  var delay = 0.0
+  var tail = false
+
+  var seam: MicSeam {
+    MicSeam(
+      devices: { self.looked += 1; return self.list },
+      lidClosed: { self.lid },
+      open: { id, changed in
+        let name = id ?? "system"
+        self.opened.append(name)
+        if self.refuse.contains(name) { throw Refused() }
+        Thread.sleep(forTimeInterval: self.delay)
+        self.changed = changed
+        return id == nil ? Self.format : nil
+      },
+      close: { mic in
+        if self.tail, mic.kind == .builtIn { mic.receive(micSample(48_000, 1, 0.25)) }
+      })
+  }
+}
+
+@MainActor private func microphones() {
+  @MainActor func rig(_ root: URL, _ mics: FakeMics, on: Bool = true) -> Rig {
+    Rig(root, key: nil, adjust: {
+      $0.micSeam = mics.seam
+      $0.prefs.diagnosticsEnabled = true
+      $0.prefs.useBuiltInMic = on
+    })
+  }
+  @MainActor func speak(_ rig: Rig) {  // 기본 입력 0.1초
+    let block = AVAudioPCMBuffer(pcmFormat: FakeMics.format, frameCapacity: 4_800)!
+    block.frameLength = 4_800
+    for n in 0..<4_800 { block.floatChannelData![0][n] = 0.25 }
+    rig.r.mic?.receive(block)
+  }
+  @MainActor func finish(_ rig: Rig) -> [String: Any] {
+    rig.end()
+    let folder = ((try? FileManager.default.contentsOfDirectory(
+      at: rig.library.diagnostics, includingPropertiesForKeys: nil)) ?? [])
+      .first { $0.lastPathComponent.hasPrefix("dictation-") }
+    let data = folder.flatMap { try? Data(contentsOf: $0.appending(path: "trace.json")) }
+    return data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+  }
+  @MainActor func expect(_ trace: [String: Any], _ device: String, _ reason: String?) {
+    check(
+      trace["device"] as? String == device && trace["reason"] as? String == reason,
+      "진단 \(String(describing: trace["device"])) \(String(describing: trace["reason"]))")
+  }
+
+  test("내장 마이크가 무음이면 기본 입력으로 다시 열고 앞 소리를 남김") { root in
+    let mics = FakeMics()
+    mics.tail = true
+    let rig = rig(root, mics)
+    rig.begin()
+    rig.r.mic?.receive(micSample(48_000, 1, 0))
+    check(rig.wait { mics.opened.count == 2 }, "다시 열지 않음: \(mics.opened)")
+    check(mics.opened == ["in", "system"] && rig.r.phase == .short, "\(mics.opened) \(rig.r.phase)")
+    speak(rig)
+    let trace = finish(rig)
+    let bytes = rig.heard.last?.bytes ?? 0  // 0.1초 셋: 무음, 닫으며 받은 소리, 기본 입력
+    check(abs(bytes - 9_600) <= 640, "남은 소리 \(bytes)바이트")
+    expect(trace, "default", "silent")
+    check((trace["openMs"] as? [Int])?.count == 2, "여는 시간 \(String(describing: trace["openMs"]))")
+    rig.close()
+  }
+  test("소리를 받기 전 세션 오류는 바로 다시 열고, 그 뒤 오류는 멈춤") { root in
+    let mics = FakeMics()
+    let rig = rig(root, mics)
+    rig.begin()
+    mics.changed()
+    check(mics.opened == ["in", "system"] && rig.r.phase == .short, "\(mics.opened) \(rig.r.phase)")
+    speak(rig)
+    expect(finish(rig), "default", "session_error")
+    rig.begin()
+    mics.changed()
+    for _ in 0..<4 { speak(rig) }  // 0.3초 이상이어야 보관한다
+    mics.changed()
+    check(rig.r.phase == .idle && rig.r.message.contains("마이크가 변경") && rig.r.canRetry, "\(rig.r.message)")
+    check(mics.opened.count == 4, "되풀이해 열음: \(mics.opened)")
+    rig.close()
+  }
+  test("소리를 받은 뒤 세션 오류는 다시 열지 않음") { root in
+    let mics = FakeMics()
+    let rig = rig(root, mics)
+    rig.begin()
+    for _ in 0..<5 { rig.r.mic?.receive(micSample(48_000, 1, 0.25)) }
+    mics.changed()
+    check(rig.r.phase == .idle && rig.r.canRetry && mics.opened == ["in"], "\(rig.r.phase) \(mics.opened)")
+    rig.close()
+  }
+  test("다시 연 기본 입력까지 실패하면 한 번만 시도") { root in
+    let mics = FakeMics()
+    mics.refuse = ["system"]
+    let rig = rig(root, mics)
+    rig.begin()
+    mics.changed()
+    rig.wait(0.3)
+    check(rig.r.phase == .idle && rig.r.notice == .failure, "\(rig.r.phase) \(rig.r.message)")
+    check(mics.opened == ["in", "system"], "\(mics.opened)")
+    rig.close()
+  }
+  test("3채널이면 죽지 않고 기본 입력으로 다시 엶") { root in
+    let mics = FakeMics()
+    let rig = rig(root, mics)
+    rig.begin()
+    rig.r.mic?.receive(micSample(48_000, 3, 0.25))
+    check(rig.wait(1) { mics.opened.count == 2 }, "다시 열지 않음")
+    speak(rig)
+    expect(finish(rig), "default", "format")
+    rig.close()
+  }
+  test("녹음 중 덮개를 닫으면 멈추고 녹음을 보관") { root in
+    let mics = FakeMics()
+    let rig = rig(root, mics)
+    rig.begin()
+    for _ in 0..<5 { rig.r.mic?.receive(micSample(48_000, 1, 0.25)) }
+    rig.wait(0.2)
+    check(rig.r.phase == .short, "덮개를 닫기 전에 멈춤")
+    mics.lid = true
+    check(rig.wait(1) { rig.r.phase == .idle }, "멈추지 않음")
+    check(rig.r.message.contains("마이크가 변경") && rig.r.canRetry, "\(rig.r.message)")
+    rig.close()
+  }
+  for (name, reason, on, prepare): (String, String, Bool, (FakeMics) -> Void) in [
+    ("장치 없음", "no_device", true, { $0.list = [] }),
+    ("스위치 끔", "off", false, { _ in }),
+    ("덮개 닫고 시작", "lid", true, { $0.lid = true }),
+    ("열기 실패", "open_failed", true, { $0.refuse = ["in"] }),
+  ] {
+    test("\(name): 기본 입력으로 녹음하고 이유를 남김") { root in
+      let mics = FakeMics()
+      prepare(mics)
+      let rig = rig(root, mics, on: on)
+      rig.begin()
+      check(mics.opened.last == "system" && rig.r.mic?.kind == .system, "\(mics.opened)")
+      if !on { check(mics.looked == 0, "꺼져 있는데 장치를 찾음") }
+      speak(rig)
+      expect(finish(rig), "default", reason)
+      rig.close()
+    }
+  }
+  test("마이크가 늦게 열려도 짧게 누른 단축키는 손을 뗀 녹음") { root in
+    let mics = FakeMics()
+    mics.delay = 0.7
+    let rig = rig(root, mics)
+    let start = uptime
+    rig.r.key(true, at: start)
+    rig.r.key(false, at: start + 0.1)
+    check(rig.r.handsFree && rig.r.phase == .short, "길게 누른 것으로 봄: \(rig.r.phase)")
+    for _ in 0..<5 { rig.r.mic?.receive(micSample(48_000, 1, 0.25)) }
+    let trace = finish(rig)
+    expect(trace, "built_in", nil)
+    check(((trace["openMs"] as? [Int])?.first ?? 0) >= 700, "여는 시간 \(String(describing: trace["openMs"]))")
+    rig.close()
+  }
+}
+
 // MARK: - 실행
 
 /// 실패한 시험 수를 돌려준다. 가짜 키는 출력 검사를 위해 keyFile에만 적는다.
@@ -1331,6 +1500,7 @@ private final class FakeKeys: @unchecked Sendable {
     "engine": { engineFailures(); engineLimits() },
     "settings": settings, "meeting": meetings, "key": keyExposure,
     "switch": switches, "interrupt": interruptions, "retry": retries, "keychain": keychain,
+    "mic": microphones,
   ]
   guard let run = groups[group] else {
     print("모르는 묶음 \(group)")

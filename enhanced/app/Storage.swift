@@ -32,12 +32,18 @@ struct Preferences: Codable {
   var engine: String?
   // Optional이 아니면 이 값이 없는 옛 설정 파일 전체를 읽지 못한다. nil은 꺼짐.
   var polishEnabled: Bool?
+  // Optional이 아니면 이 값이 없는 옛 설정 파일 전체를 읽지 못한다. nil은 켜짐.
+  var builtInMic: Bool?
 }
 
 extension Preferences {
   var useCloud: Bool {
     get { engine != "local" }
     set { engine = newValue ? "elevenlabs" : "local" }
+  }
+  var useBuiltInMic: Bool {
+    get { builtInMic ?? true }
+    set { builtInMic = newValue }
   }
   var polish: Bool {
     get { polishEnabled ?? false }

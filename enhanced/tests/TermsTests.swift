@@ -1,6 +1,7 @@
 import Foundation
 
 func testTerms() throws {
+  try testMicrophoneChoice()
   var failed = [String]()
   func check(_ passed: Bool, _ name: String) { if !passed { failed.append(name) } }
   // 키워드 파일 읽기. engine/context.py와 같은 기준

@@ -118,6 +118,8 @@ final class ShortcutController: ObservableObject {
   private var gesture = ModifierGesture()
   private var hold: Timer?
   private var holding = false
+  private var armedAt = 0.0
+  private var releasedAt: Double?  // 처음 손을 뗀 시각
   private var stopping = false
   private var suspended: AnyCancellable?
   var sharedLegacy: Bool { current == .legacy && current.reserved }
@@ -139,9 +141,9 @@ final class ShortcutController: ObservableObject {
       guard
         let monitor = ModifierMonitor(
           target: key.modifiers,
-          { [weak self] flags, extra in
+          { [weak self] flags, extra, time in
             guard let self, self.id == id else { return }
-            self.modifiers(flags, extra: extra)
+            self.modifiers(flags, extra: extra, at: time)
           })
       else { return nil }
       tap = monitor
@@ -175,7 +177,8 @@ final class ShortcutController: ObservableObject {
           key.signature == ShortcutController.signature
         else { return OSStatus(eventNotHandledErr) }
         let controller = Unmanaged<ShortcutController>.fromOpaque(ptr).takeUnretainedValue()
-        controller.receive(key.id, down: GetEventKind(event) == UInt32(kEventHotKeyPressed))
+        controller.receive(
+          key.id, down: GetEventKind(event) == UInt32(kEventHotKeyPressed), at: GetEventTime(event))
         return noErr
       }, 2, &events, Unmanaged.passUnretained(self).toOpaque(), &handler)
     if status != noErr { NSLog("SayMore Carbon handler failed: %d", status) }
@@ -192,7 +195,9 @@ final class ShortcutController: ObservableObject {
     if let handler { RemoveEventHandler(handler) }
   }
 
-  func receive(_ eventID: UInt32, down: Bool) {
+  func receive(
+    _ eventID: UInt32, down: Bool, at time: TimeInterval = ProcessInfo.processInfo.systemUptime
+  ) {
     guard eventID != 0, eventID == id || eventID == windowID else { return }
     if eventID == windowID && !down { windowDown = false }
     if capturing {
@@ -206,7 +211,7 @@ final class ShortcutController: ObservableObject {
       if current.isChord { resetGesture() }
       toggleWindow?()
     } else {
-      recorder.key(down)
+      recorder.key(down, at: time)
     }
   }
 
@@ -250,11 +255,15 @@ final class ShortcutController: ObservableObject {
     stopping = false
   }
 
-  func modifiers(_ flags: UInt32, extra: Bool) {
+  func modifiers(
+    _ flags: UInt32, extra: Bool, at time: TimeInterval = ProcessInfo.processInfo.systemUptime
+  ) {
     guard current.isChord, !capturing, !recorder.suspended else { return }
     let action = gesture.update(flags, otherKey: extra, target: current.modifiers)
     switch action {
     case .arm:
+      armedAt = time
+      releasedAt = nil
       stopping = recorder.phase == .short && recorder.handsFree
       guard recorder.phase == .idle else { return }
       recorder.shortcutArmed = true
@@ -271,6 +280,7 @@ final class ShortcutController: ObservableObject {
       hold = timer
       RunLoop.main.add(timer, forMode: .common)
     case .disarm:
+      releasedAt = releasedAt ?? time
       hold?.invalidate()
     case .cancel:
       cancelHold()
@@ -278,7 +288,12 @@ final class ShortcutController: ObservableObject {
       recorder.shortcutArmed = false
       hold?.invalidate()
       if holding {
-        recorder.endHold()
+        // 떼는 이벤트가 밀려 타이머가 먼저 돌았어도 실제로 짧게 눌렀으면 손을 뗀 녹음으로 둔다.
+        if (releasedAt ?? time) - armedAt < Recorder.holdInterval {
+          recorder.handsFree = true
+        } else {
+          recorder.endHold()
+        }
       } else if stopping {
         if recorder.phase == .short && recorder.handsFree { recorder.stop() }
       } else if recorder.phase == .idle {
