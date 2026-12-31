@@ -56,7 +56,9 @@ xcrun swiftc -j 4 -D TESTS -target arm64-apple-macos15 -module-cache-path "${SAY
 wait $!  # 앞에서 실행하면 컴파일이 끝날 때까지 중단 신호를 처리하지 못한다
 # 실행 파일 옆의 engine이 앱의 엔진이 된다. 받아쓰기 시험은 가짜 엔진 옆의 사본으로 실행한다.
 ln -sfn ../engine build/engine
-cp "$bin" build/fake/Checks
+# 실행한 적 있는 파일을 제자리에서 덮어쓰면 macOS가 서명 불일치로 종료(SIGKILL)시킨다. 새 파일로 바꿔 넣는다.
+cp "$bin" build/fake/Checks.new
+mv -f build/fake/Checks.new build/fake/Checks
 cp tests/fake_engine/bootstrap.sh tests/fake_engine/worker.py build/fake/engine/
 
 isolated() { # 홈 폴더까지 임시 폴더로 바꿔 사용자 설정과 키체인에 닿지 않게 한다.
